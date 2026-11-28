@@ -124,10 +124,16 @@ jobs:
             -r zap-report.html \
             2>&1 | tee reports/zap-console.log
 
+      
       - name: Comprobar informe ZAP
         run: |
+          # Recuperar los permisos del directorio
+          sudo chown -R "$(id -u):$(id -g)" reports/zap
+
+          # Verificar que ZAP genero el informe original
           test -s reports/zap/zap-report.json
 
+          # Conservar solamente resultados de Juice Shop
           jq '
             .site |= map(
               select(."@name" == "http://127.0.0.1:3000")
@@ -135,10 +141,11 @@ jobs:
           ' reports/zap/zap-report.json \
             > reports/zap/zap-report-local.json
 
+          # Comprobar que hay un sitio local
           jq -e '.site | length == 1' \
             reports/zap/zap-report-local.json
 
-          echo "Alertas de Juice Shop:"
+          echo "Total de tipos de alerta:"
           jq '[.site[].alerts[]] | length' \
             reports/zap/zap-report-local.json
 
@@ -146,6 +153,7 @@ jobs:
           jq '[.site[].alerts[] |
             select(.riskcode == "3")] | length' \
             reports/zap/zap-report-local.json
+
 
       - name: Guardar informes como artefactos
         if: always()
