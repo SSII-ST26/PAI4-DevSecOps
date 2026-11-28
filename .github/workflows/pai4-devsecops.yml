@@ -92,15 +92,20 @@ jobs:
       - name: Comprobar que Juice Shop responde
         run: |
           for i in $(seq 1 60); do
-            if docker exec pai4-juice-shop node -e \
-              "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
-              echo "Juice Shop funcionando en localhost:3000"
+            if docker exec pai4-juice-shop /nodejs/bin/node -e "
+              fetch('http://127.0.0.1:3000/', {
+                signal: AbortSignal.timeout(3000)
+              })
+              .then(r => process.exit(r.ok ? 0 : 1))
+              .catch(() => process.exit(1))
+            "; then
+              echo "Juice Shop responde correctamente"
               exit 0
             fi
             sleep 2
           done
 
-          echo "ERROR: Juice Shop no ha arrancado"
+          echo "ERROR: Juice Shop no responde"
           docker logs pai4-juice-shop
           exit 1
 
