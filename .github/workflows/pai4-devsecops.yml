@@ -234,11 +234,13 @@ jobs:
           fi
 
   # T09 - Quality Gates (modo aviso y modo bloqueante)
-    quality-gates:
+    
+  quality-gates:
     name: Quality Gates (T09)
     needs: [semgrep, sca-iac-trivy, zap]
     if: always()
     runs-on: ubuntu-latest
+
 
     steps:
       - name: Descargar artefactos para evaluacion
@@ -325,11 +327,13 @@ jobs:
           PY
 
   # T08 - Importacion automatica de informes a DefectDojo
-    import-defectdojo:
+    
+  import-defectdojo:
     name: Importar resultados a DefectDojo (T08)
     needs: [base, semgrep, sca-iac-trivy, zap, quality-gates]
     if: always()
     runs-on: self-hosted
+
 
     steps:
       - name: Descargar artefactos de seguridad
