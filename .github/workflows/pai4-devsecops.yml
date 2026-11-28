@@ -77,18 +77,23 @@ jobs:
         run: |
           docker build -t pai4-juice-shop:ci .
 
+      
       - name: Arrancar Juice Shop
         run: |
+          docker pull ghcr.io/zaproxy/zaproxy:stable
+
           docker run -d \
             --name pai4-juice-shop \
-            -p 127.0.0.1:3000:3000 \
+            --network none \
             pai4-juice-shop:ci
 
+
+      
       - name: Comprobar que Juice Shop responde
         run: |
           for i in $(seq 1 60); do
-            if curl --fail --silent \
-              http://127.0.0.1:3000/ > /dev/null; then
+            if docker exec pai4-juice-shop node -e \
+              "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
               echo "Juice Shop funcionando en localhost:3000"
               exit 0
             fi
@@ -99,23 +104,25 @@ jobs:
           docker logs pai4-juice-shop
           exit 1
 
+
+      
       - name: Preparar directorio de informes
         run: |
           mkdir -p reports/zap
-          cp security/juice-shop.context reports/zap/juice-shop.context
           sudo chown -R 1000:1000 reports/zap
 
+
+      
       - name: Ejecutar analisis DAST con ZAP
         run: |
           set -o pipefail
 
           docker run --rm \
-            --network host \
+            --network container:pai4-juice-shop \
             -v "$PWD/reports/zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
             zap-full-scan.py \
             -t http://127.0.0.1:3000 \
-            -n juice-shop.context \
             -j \
             -m 2 \
             -T 10 \
@@ -123,6 +130,7 @@ jobs:
             -J zap-report.json \
             -r zap-report.html \
             2>&1 | tee reports/zap-console.log
+
 
       
       - name: Comprobar informe ZAP
