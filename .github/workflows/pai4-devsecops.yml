@@ -285,15 +285,61 @@ jobs:
           DD_ENGAGEMENT: ${{ secrets.DEFECTDOJO_ENGAGEMENT_ID }}
         run: |
           BASE_URL="${DD_URL%/}"
-          FILE=""
-          if [ -f "artifacts/zap-report/zap/zap-report-local.json" ]; then
-            FILE="artifacts/zap-report/zap/zap-report-local.json"
+          JSON_FILE=""
+          XML_FILE=""
+          if [ -f "artifacts/zap-report/zap/zap-report-local.xml" ]; then
+            XML_FILE="artifacts/zap-report/zap/zap-report-local.xml"
+          elif [ -f "artifacts/zap-report/zap/zap-report.xml" ]; then
+            XML_FILE="artifacts/zap-report/zap/zap-report.xml"
+          elif [ -f "artifacts/zap-report/zap/zap-report-local.json" ]; then
+            JSON_FILE="artifacts/zap-report/zap/zap-report-local.json"
           elif [ -f "artifacts/zap-report/zap/zap-report.json" ]; then
-            FILE="artifacts/zap-report/zap/zap-report.json"
-          elif [ -f "artifacts/zap-report/zap-report.xml" ]; then
-            FILE="artifacts/zap-report/zap-report.xml"
+            JSON_FILE="artifacts/zap-report/zap/zap-report.json"
           fi
-          if [ -n "$FILE" ]; then
+          if [ -z "$XML_FILE" ] && [ -n "$JSON_FILE" ]; then
+            echo "Convirtiendo informe ZAP JSON ($JSON_FILE) a formato XML para DefectDojo..."
+            XML_FILE="/tmp/zap-report-local.xml"
+            python3 - "$JSON_FILE" "$XML_FILE" <<'CONVERTER'
+          import json, sys, xml.etree.ElementTree as ET
+          src, dst = sys.argv[1], sys.argv[2]
+          data = json.load(open(src, encoding="utf-8"))
+          root = ET.Element("OWASPZAPReport", {
+              "version": str(data.get("@version", "2.15.0")),
+              "generated": str(data.get("@generated", "")),
+          })
+          sites = data.get("site", [])
+          if isinstance(sites, dict):
+              sites = [sites]
+          alert_fields = [
+              "pluginid", "alertRef", "alert", "name", "riskcode", "confidence",
+              "riskdesc", "confidencedesc", "desc", "count", "solution",
+              "otherinfo", "reference", "cweid", "wascid", "sourceid",
+          ]
+          inst_fields = ["uri", "method", "param", "attack", "evidence", "otherinfo"]
+          for s in sites:
+              site_el = ET.SubElement(root, "site", {
+                  "name": str(s.get("@name", "")),
+                  "host": str(s.get("@host", "")),
+                  "port": str(s.get("@port", "")),
+                  "ssl": str(s.get("@ssl", "false")),
+              })
+              alerts_el = ET.SubElement(site_el, "alerts")
+              for a in s.get("alerts", []):
+                  item_el = ET.SubElement(alerts_el, "alertitem")
+                  for k in alert_fields:
+                      if a.get(k) is not None:
+                          ET.SubElement(item_el, k).text = str(a[k])
+                  instances_el = ET.SubElement(item_el, "instances")
+                  for inst in a.get("instances", []):
+                      inst_el = ET.SubElement(instances_el, "instance")
+                      for ik in inst_fields:
+                          if inst.get(ik) is not None:
+                              ET.SubElement(inst_el, ik).text = str(inst[ik])
+          ET.ElementTree(root).write(dst, encoding="utf-8", xml_declaration=True)
+          print("XML generado correctamente en:", dst)
+          CONVERTER
+          fi
+          if [ -n "$XML_FILE" ]; then
             HTTP_CODE=$(curl -s -S -o /tmp/dd_zap.json -w "%{http_code}" \
               -X POST "${BASE_URL}/api/v2/import-scan/" \
               -H "Authorization: Token ${DD_TOKEN}" \
@@ -303,7 +349,7 @@ jobs:
               -F "active=true" \
               -F "verified=false" \
               -F "close_old_findings=true" \
-              -F "file=@${FILE}")
+              -F "file=@${XML_FILE}")
             echo "Respuesta DefectDojo (ZAP): HTTP ${HTTP_CODE}"
             if [ "$HTTP_CODE" -ne 201 ] && [ "$HTTP_CODE" -ne 200 ]; then
               cat /tmp/dd_zap.json
