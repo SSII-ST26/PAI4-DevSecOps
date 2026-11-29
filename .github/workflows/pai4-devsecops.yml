@@ -62,6 +62,128 @@ jobs:
           path: reports/semgrep-report.json
           if-no-files-found: error
           retention-days: 30
+  
+  # T07 - Analisis DAST con OWASP ZAP
+  zap:
+    name: Analisis DAST - ZAP
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Construir imagen Docker de Juice Shop
+        run: |
+          docker build -t pai4-juice-shop:ci .
+
+      
+      - name: Arrancar Juice Shop
+        run: |
+          docker pull ghcr.io/zaproxy/zaproxy:stable
+
+          docker run -d \
+            --name pai4-juice-shop \
+            --network none \
+            pai4-juice-shop:ci
+
+
+      
+      - name: Comprobar que Juice Shop responde
+        run: |
+          for i in $(seq 1 60); do
+            if docker exec pai4-juice-shop /nodejs/bin/node -e "
+              fetch('http://127.0.0.1:3000/', {
+                signal: AbortSignal.timeout(3000)
+              })
+              .then(r => process.exit(r.ok ? 0 : 1))
+              .catch(() => process.exit(1))
+            "; then
+              echo "Juice Shop responde correctamente"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "ERROR: Juice Shop no responde"
+          docker logs pai4-juice-shop
+          exit 1
+
+
+      
+      - name: Preparar directorio de informes
+        run: |
+          mkdir -p reports/zap
+          sudo chown -R 1000:1000 reports/zap
+
+
+      
+      - name: Ejecutar analisis DAST con ZAP
+        run: |
+          set -o pipefail
+
+          docker run --rm \
+            --network container:pai4-juice-shop \
+            -v "$PWD/reports/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-full-scan.py \
+            -t http://127.0.0.1:3000 \
+            -j \
+            -m 2 \
+            -T 10 \
+            -I \
+            -J zap-report.json \
+            -r zap-report.html \
+            2>&1 | tee reports/zap-console.log
+
+
+      
+      - name: Comprobar informe ZAP
+        run: |
+          # Recuperar los permisos del directorio
+          sudo chown -R "$(id -u):$(id -g)" reports/zap
+
+          # Verificar que ZAP genero el informe original
+          test -s reports/zap/zap-report.json
+
+          # Conservar solamente resultados de Juice Shop
+          jq '
+            .site |= map(
+              select(."@name" == "http://127.0.0.1:3000")
+            )
+          ' reports/zap/zap-report.json \
+            > reports/zap/zap-report-local.json
+
+          # Comprobar que hay un sitio local
+          jq -e '.site | length == 1' \
+            reports/zap/zap-report-local.json
+
+          echo "Total de tipos de alerta:"
+          jq '[.site[].alerts[]] | length' \
+            reports/zap/zap-report-local.json
+
+          echo "Alertas High:"
+          jq '[.site[].alerts[] |
+            select(.riskcode == "3")] | length' \
+            reports/zap/zap-report-local.json
+
+
+      - name: Guardar informes como artefactos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Detener Juice Shop
+        if: always()
+        run: |
+          docker logs pai4-juice-shop \
+            > juice-shop-container.log 2>&1 || true
+          docker rm -f pai4-juice-shop || true
+
 
   # T06 - Configuración de Trivy
   sca-iac-trivy:
@@ -112,12 +234,13 @@ jobs:
           fi
 
   # T09 - Quality Gates (modo aviso y modo bloqueante)
+    
   quality-gates:
     name: Quality Gates (T09)
-    # Al integrar T06 y T07, actualizar a: [semgrep, trivy, zap]
-    needs: [semgrep, sca-iac-trivy]
+    needs: [semgrep, sca-iac-trivy, zap]
     if: always()
     runs-on: ubuntu-latest
+
 
     steps:
       - name: Descargar artefactos para evaluacion
@@ -204,12 +327,13 @@ jobs:
           PY
 
   # T08 - Importacion automatica de informes a DefectDojo
+    
   import-defectdojo:
     name: Importar resultados a DefectDojo (T08)
-    # Al integrar T06 y T07, actualizar a: [base, semgrep, trivy, zap, quality-gates]
-    needs: [base, semgrep, sca-iac-trivy, quality-gates]
+    needs: [base, semgrep, sca-iac-trivy, zap, quality-gates]
     if: always()
     runs-on: self-hosted
+
 
     steps:
       - name: Descargar artefactos de seguridad
