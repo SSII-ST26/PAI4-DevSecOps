@@ -399,7 +399,9 @@ jobs:
               fi
             fi
           done
-          [ "$FOUND" -eq 0 ] && echo "Informe de Trivy aun no disponible en esta rama."
+          if [ "$FOUND" -eq 0 ]; then
+            echo "Informe de Trivy aun no disponible en esta rama."
+          fi
 
       - name: Importar ZAP (DAST) a DefectDojo
         if: always()
